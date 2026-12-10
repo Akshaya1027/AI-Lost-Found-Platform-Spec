@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: lost-and-found-detective
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: METADATA_ENCRYPTION_KEY
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: lost-and-found-db
+          property: connectionString
+
+databases:
+  - name: lost-and-found-db
+    plan: free
+    databaseName: lost_and_found
+    user: postgres

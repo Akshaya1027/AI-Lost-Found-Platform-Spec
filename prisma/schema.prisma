@@ -1,0 +1,150 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [pgvector(map: "vector")]
+}
+
+enum UserRole {
+  USER
+  STAFF
+  ADMIN
+}
+
+enum OrganizationType {
+  UNIVERSITY
+  PUBLIC_SPACE
+  EVENT
+}
+
+enum ItemType {
+  LOST
+  FOUND
+}
+
+enum ItemStatus {
+  OPEN
+  MATCH_PENDING
+  VERIFYING
+  HANDOVER_SCHEDULED
+  RESOLVED
+  EXPIRED
+}
+
+enum MatchStatus {
+  DETECTED
+  VERIFICATION_SENT
+  VERIFIED
+  REJECTED
+}
+
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  ESCALATED
+  REJECTED
+}
+
+model User {
+  id             String       @id @default(cuid())
+  name           String
+  email          String       @unique
+  phone          String?
+  role           UserRole     @default(USER)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  trustScore     Float        @default(100.0)
+  reports        ItemReport[]
+  createdAt      DateTime     @default(now())
+}
+
+model Organization {
+  id             String           @id @default(cuid())
+  name           String
+  type           OrganizationType @default(UNIVERSITY)
+  zones          Json             // Array of { id, name, lat, lng, radiusMeters }
+  safeDropPoints Json             // Array of { id, name, location, hours, lat, lng }
+  users          User[]
+  reports        ItemReport[]
+  createdAt      DateTime         @default(now())
+}
+
+model ItemReport {
+  id                 String                       @id @default(cuid())
+  type               ItemType
+  status             ItemStatus                   @default(OPEN)
+  userId             String
+  user               User                         @relation(fields: [userId], references: [id])
+  organizationId     String
+  organization       Organization                 @relation(fields: [organizationId], references: [id])
+  title              String
+  rawDescription     String
+  aiExtractedMetadata Json?                       // { category, brand, color_primary, color_secondary, material, visible_serial_or_id, distinctive_marks }
+  privateMetadata    Json?                        // Encrypted/hidden details for ownership verification
+  imageUrls          String[]
+  embedding          Unsupported("vector(768)")?
+  locationName       String
+  latitude           Float
+  longitude          Float
+  zoneId             String
+  incidentTimestamp  DateTime
+  createdAt          DateTime                     @default(now())
+  updatedAt          DateTime                     @updatedAt
+
+  lostMatches        MatchCandidate[]             @relation("LostItemMatches")
+  foundMatches       MatchCandidate[]             @relation("FoundItemMatches")
+
+  @@index([type, status])
+  @@index([organizationId, zoneId])
+}
+
+model MatchCandidate {
+  id             String               @id @default(cuid())
+  lostItemId     String
+  lostItem       ItemReport           @relation("LostItemMatches", fields: [lostItemId], references: [id])
+  foundItemId    String
+  foundItem      ItemReport           @relation("FoundItemMatches", fields: [foundItemId], references: [id])
+  semanticScore  Float                // 0..100
+  spatialScore   Float                // 0..100
+  temporalScore  Float                // 0..100
+  compositeScore Float                // Weighted 0..100
+  status         MatchStatus          @default(DETECTED)
+  aiReasoning    String
+  verification   VerificationSession?
+  handover       HandoverRecord?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@unique([lostItemId, foundItemId])
+  @@index([compositeScore])
+}
+
+model VerificationSession {
+  id                  String             @id @default(cuid())
+  matchId             String             @unique
+  match               MatchCandidate     @relation(fields: [matchId], references: [id])
+  questions           Json               // Array of { id, question, targetAttribute }
+  userAnswers         Json?              // Array of { questionId, answer }
+  evaluationReasoning String?
+  trustScore          Float?
+  status              VerificationStatus @default(PENDING)
+  attempts            Int                @default(0)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+}
+
+model HandoverRecord {
+  id            String         @id @default(cuid())
+  matchId       String         @unique
+  match         MatchCandidate @relation(fields: [matchId], references: [id])
+  dropPointName String
+  scheduledTime DateTime
+  handoverPin   String
+  qrToken       String         @unique
+  completedAt   DateTime?
+  createdAt     DateTime       @default(now())
+}
